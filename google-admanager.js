@@ -1,5 +1,6 @@
 // Google AdManager - Script Simplificado
 // Versão 4.3.0 - Nova feature: formato BOTTOM_ANCHOR (anúncio fixo no rodapé) via config `bottomAnchor`.
+//                Valores vazios/'undefined'/'null' (variáveis do GTM sem valor) são ignorados no targeting e no PPID.
 // Versão 4.2.0 - Correções: vazamento de listeners no refresh, IDs duplicados em SPA,
 //                detecção incremental de slots, tratamento de falha no gpt.js, init idempotente,
 //                sanitização de UTMs, validação de PPID, logs atrás da flag `debug`.
@@ -76,6 +77,22 @@
 
   // PPID: alfanumérico (hex/base64/uuid), entre 22 e 150 caracteres e nunca PII em texto puro
   const PPID_PATTERN = /^[A-Za-z0-9+/=_-]{22,150}$/;
+
+  /**
+   * Indica se um valor está vazio. Inclui os textos 'undefined'/'null', que o Google Tag Manager
+   * gera quando uma variável {{...}} sem valor é usada entre aspas no Custom HTML.
+   * @param {*} value
+   * @returns {boolean}
+   */
+  function isBlank(value) {
+    if (value === null || value === undefined) return true;
+    if (Array.isArray(value)) return value.every(isBlank);
+    if (typeof value === 'string') {
+      const v = value.trim().toLowerCase();
+      return v === '' || v === 'undefined' || v === 'null';
+    }
+    return false;
+  }
 
   /**
    * Remove caracteres reservados e limita o tamanho de um valor de targeting vindo da URL
@@ -270,6 +287,8 @@
      * @returns {boolean}
      */
     isValidPpid(value) {
+      // Visitante sem hash (ex.: não logado): ignora em silêncio
+      if (isBlank(value)) return false;
       if (typeof value !== 'string' || !PPID_PATTERN.test(value)) {
         console.warn('[GoogleAdManager] visitorEmailHash ignorado: o PPID deve ser um hash alfanumérico de 22 a 150 caracteres.');
         return false;
@@ -480,9 +499,11 @@
       // Constrói o objeto de targeting e aplica via setConfig (API moderna do GPT)
       const pageTargeting = {};
       targetingParams.forEach(param => {
-        if (param.value !== null && param.value !== undefined) {
-          pageTargeting[param.key] = param.value;
-        }
+        if (isBlank(param.value)) return;
+        // Em arrays, descarta itens vazios (ex.: ['jogos', 'undefined'])
+        pageTargeting[param.key] = Array.isArray(param.value)
+          ? param.value.filter(item => !isBlank(item))
+          : param.value;
       });
       
       // Adiciona os parâmetros UTM ao targeting global
