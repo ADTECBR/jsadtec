@@ -1,20 +1,26 @@
 /**
  * Este script cria uma barra de navegação no topo da página com links para sites parceiros.
  * As configurações de cor, tamanho e classe CSS podem ser passadas via parâmetros na URL do script.
- * Exemplo: <script src="https://servidor/caminho/script.js?cor1=#FFFFFF&cor2=#FF0000&tamanho=800&classeMenu=minha-classe-responsiva"></script>
+ * Exemplo: <script src="https://servidor/caminho/par.js?cor1=FFFFFF&cor2=FF0000&tamanho=800&classeMenu=minha-classe-responsiva"></script>
+ * Cores: informe o hex sem '#' (ex: cor1=333333) ou codificado (cor1=%23333333). Um '#' literal na URL
+ * inicia o fragmento e faz o navegador descartar todos os parâmetros seguintes.
+ * classeMenu aceita uma ou mais classes separadas por espaço (codifique o espaço como %20).
  */
 
 (function() {
     // Função para obter parâmetros da URL do script
     function getScriptParameters() {
-        const scripts = document.getElementsByTagName("script");
-        let currentScript = null;
+        // document.currentScript é o próprio <script> em execução (scripts síncronos e async)
+        let currentScript = document.currentScript;
 
-        // Encontra o script atual (este script)
-        for (let i = 0; i < scripts.length; i++) {
-            if (scripts[i].src.includes("par.js")) { // Pode precisar de um identificador mais robusto se houver outros scripts com 'script.js'
-                currentScript = scripts[i];
-                break;
+        // Fallback: procura um script cujo arquivo seja exatamente "par.js"
+        if (!currentScript || !currentScript.src) {
+            const scripts = document.getElementsByTagName("script");
+            for (let i = 0; i < scripts.length; i++) {
+                if (/(^|\/)par\.js(\?|#|$)/.test(scripts[i].src)) {
+                    currentScript = scripts[i];
+                    break;
+                }
             }
         }
 
@@ -38,10 +44,22 @@
     const defaultMenuWidth = "100%"; // Largura padrão para o menu interno
     const defaultMenuClass = ""; // Classe CSS padrão para o menu interno
 
-    const bgColor = params.cor1 || defaultBgColor;
-    const textColor = params.cor2 || defaultTextColor;
-    const menuWidth = params.tamanho ? `${params.tamanho}px` : defaultMenuWidth;
-    const menuClass = params.classeMenu || defaultMenuClass;
+    // Aceita hex com ou sem '#' ("FFF", "FFFFFF", "#FFFFFF") ou qualquer cor CSS válida ("red", "rgb(...)")
+    function parseColor(value, fallback) {
+        if (!value) return fallback;
+        const hex = value.replace(/^#/, "");
+        if (/^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)) return `#${hex}`;
+        return (window.CSS && CSS.supports && CSS.supports("color", value)) ? value : fallback;
+    }
+
+    const bgColor = parseColor(params.cor1, defaultBgColor);
+    const textColor = parseColor(params.cor2, defaultTextColor);
+    const tamanho = parseInt(params.tamanho, 10);
+    const menuWidth = tamanho > 0 ? `${tamanho}px` : defaultMenuWidth;
+    // Apenas nomes de classe válidos (letras, números, '-' e '_'), separados por espaço
+    const menuClasses = (params.classeMenu || defaultMenuClass)
+        .split(/\s+/)
+        .filter(name => /^-?[A-Za-z_][A-Za-z0-9_-]*$/.test(name));
 
     // Dados dos sites parceiros
     const partners = [
@@ -70,12 +88,10 @@
     ul.style.flexWrap = "wrap";
 
     // Aplica a largura configurável ao menu interno SOMENTE se nenhuma classe CSS for fornecida
-    if (!menuClass) {
+    if (menuClasses.length === 0) {
         ul.style.width = menuWidth;
-    }
-
-    if (menuClass) {
-        ul.classList.add(menuClass);
+    } else {
+        ul.classList.add(...menuClasses);
     }
 
     partners.forEach(partner => {
@@ -85,6 +101,7 @@
         const a = document.createElement("a");
         a.href = partner.url;
         a.target = "_blank";
+        a.rel = "noopener noreferrer";
         a.textContent = partner.name.toUpperCase();
         a.style.color = textColor;
         a.style.textDecoration = "none";

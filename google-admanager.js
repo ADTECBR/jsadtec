@@ -1,4 +1,7 @@
 // Google AdManager - Script Simplificado
+// Versão 4.2.0 - Correções: vazamento de listeners no refresh, IDs duplicados em SPA,
+//                detecção incremental de slots, tratamento de falha no gpt.js, init idempotente,
+//                sanitização de UTMs, validação de PPID, logs atrás da flag `debug`.
 // Versão 4.1.0 - (GPT API Update): Migração de slot.setTargeting() e pubads().setTargeting() para setConfig() (API moderna GPT)
 
 /**
@@ -27,6 +30,7 @@
  * @property {string|number} [postID] - ID do post para targeting
  * @property {string} [visitorEmailHash] - Hash do email do visitante para PPID
  * @property {string} [nvgAnalytics] - String do Analytics da Navegg
+ * @property {boolean} [debug=false] - Exibe logs de depuração no console
  */
 
 /**
@@ -61,7 +65,24 @@
 
   // Namespace global
   window.GoogleAdManager = window.GoogleAdManager || {};
-  console.log('%c🚀 JSAdtec GoogleAdManager v4.1.0 %c- Core Loaded Successfully', 'color: #00d1b2; font-weight: bold; font-size: 12px;', 'color: #fff;');
+
+  const VERSION = '4.2.0';
+
+  // Limites de key-values do GAM: valores com até 40 caracteres e sem caracteres reservados
+  const MAX_TARGETING_VALUE_LENGTH = 40;
+  const INVALID_TARGETING_CHARS = /["'=!+#*~;^()<>[\],&\s]/g;
+
+  // PPID: alfanumérico (hex/base64/uuid), entre 22 e 150 caracteres e nunca PII em texto puro
+  const PPID_PATTERN = /^[A-Za-z0-9+/=_-]{22,150}$/;
+
+  /**
+   * Remove caracteres reservados e limita o tamanho de um valor de targeting vindo da URL
+   * @param {string} value
+   * @returns {string}
+   */
+  function sanitizeTargetingValue(value) {
+    return String(value).replace(INVALID_TARGETING_CHARS, '').slice(0, MAX_TARGETING_VALUE_LENGTH);
+  }
 
   /**
    * Configuração padrão do AdManager
@@ -91,8 +112,8 @@
     pagePostType2: null,
     postID: null,
     visitorEmailHash: null,
-    nvgAnalytics: null
-
+    nvgAnalytics: null,
+    debug: false
   };
 
   /**
@@ -169,19 +190,43 @@
       this.positionCounters = {}; // Contador para cada posição
       this.utmParams = {}; // Armazena os parâmetros UTM capturados da URL
       this.lastWindowWidth = typeof window !== 'undefined' ? window.innerWidth : 0; // Para detecção inteligente de resize
+      this.initPromise = null; // Garante que o gpt.js seja injetado uma única vez
+      this.slotIdCounter = 0; // Contador global e crescente para IDs gerados (evita IDs duplicados em SPA)
+      this.visibilityListenerAttached = false;
+    }
+
+    /**
+     * Log de depuração (somente com config.debug = true)
+     */
+    log(...args) {
+      if (this.config.debug) {
+        console.log('[GoogleAdManager]', ...args);
+      }
+    }
+
+    /**
+     * Valida o PPID antes de enviá-lo ao Google (evita envio de e-mail/PII em texto puro)
+     * @param {string} value
+     * @returns {boolean}
+     */
+    isValidPpid(value) {
+      if (typeof value !== 'string' || !PPID_PATTERN.test(value)) {
+        console.warn('[GoogleAdManager] visitorEmailHash ignorado: o PPID deve ser um hash alfanumérico de 22 a 150 caracteres.');
+        return false;
+      }
+      return true;
     }
 
     /**
      * Inicializa o Google Ad Manager
-     * @returns {Promise<void>}
+     * @returns {Promise<void>} Rejeita se o gpt.js não puder ser carregado (ex.: adblocker)
      */
     init() {
-      return new Promise((resolve) => {
-        if (this.initialized) {
-          resolve();
-          return;
-        }
+      if (this.initPromise) {
+        return this.initPromise;
+      }
 
+      this.initPromise = new Promise((resolve, reject) => {
         // Captura os parâmetros UTM da URL se configurado
         if (this.config.captureUtmParams) {
           this.captureUtmParams();
@@ -191,7 +236,14 @@
         const script = document.createElement('script');
         script.async = true;
         script.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
-        
+
+        script.onerror = () => {
+          // Permite uma nova tentativa de init() no futuro
+          this.initPromise = null;
+          script.remove();
+          reject(new Error('GoogleAdManager: falha ao carregar o gpt.js (bloqueado ou indisponível).'));
+        };
+
         script.onload = () => {
           // Garante que o objeto googletag esteja disponível
           window.googletag = window.googletag || { cmd: [] };
@@ -228,26 +280,26 @@
             }
             
             // Configura o PPID se visitorEmailHash estiver definido
-            if (this.config.visitorEmailHash) {
+            if (this.config.visitorEmailHash && this.isValidPpid(this.config.visitorEmailHash)) {
               this.googletag.pubads().setPublisherProvidedId(this.config.visitorEmailHash);
             }
             // Configura o Navegg Analytics Caso Precise
 
             if (this.config.nvgAnalytics) {
-              const nvgKey = this.config.nvgAnalytics;
-              (function(w) {
-                  try {
-                      var name, col, persona = JSON.parse(w.localStorage.getItem(nvgKey));
-                      for (col in persona) {
-                          name = "nvg_" + col;
-                          name = name.substring(0, 10);
-                          if (typeof(googletag) == "object" && typeof(googletag.setConfig) == "function")
-                              googletag.setConfig({ targeting: { [name]: persona[col] } });
-                          if (typeof(w.GA_googleAddAttr) == "function")
-                              w.GA_googleAddAttr(name, persona[col]);
-                      }
-                  } catch (e) {}
-              })(window);
+              try {
+                const persona = JSON.parse(window.localStorage.getItem(this.config.nvgAnalytics));
+                if (persona && typeof persona === 'object') {
+                  Object.keys(persona).forEach((col) => {
+                    const name = ('nvg_' + col).substring(0, 10);
+                    this.googletag.setConfig({ targeting: { [name]: persona[col] } });
+                    if (typeof window.GA_googleAddAttr === 'function') {
+                      window.GA_googleAddAttr(name, persona[col]);
+                    }
+                  });
+                }
+              } catch (e) {
+                this.log('Navegg: não foi possível ler a persona', e);
+              }
             }
             
             
@@ -266,20 +318,45 @@
               
               if (slotConfig) {
                 slotConfig.isVisible = true;
-                console.log(`Slot ${slotId} está visível`);
+                this.log(`Slot ${slotId} está visível`);
               }
             });
 
-            
             // Ativa os serviços
             this.googletag.enableServices();
-            
+
+            // Listener único de visibilidade da aba para o refresh automático
+            this.setupVisibilityListener();
+
             this.initialized = true;
             resolve();
           });
         };
-        
+
         document.head.appendChild(script);
+      });
+
+      return this.initPromise;
+    }
+
+    /**
+     * Registra (uma única vez) o listener de visibilidade da aba.
+     * Ao voltar para a aba, atualiza os anúncios se o intervalo de refresh já tiver passado.
+     */
+    setupVisibilityListener() {
+      if (this.visibilityListenerAttached) return;
+      this.visibilityListenerAttached = true;
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        if (!this.config.refresh || this.config.refresh <= 0) return;
+
+        const refreshInterval = this.config.refresh * 1000;
+        if (Date.now() - this.lastRefreshTime >= refreshInterval) {
+          this.refreshAds();
+          // Reinicia o ciclo do timer a partir deste refresh
+          this.setupRefresh();
+        }
       });
     }
 
@@ -301,16 +378,18 @@
       const urlParams = new URLSearchParams(window.location.search);
       
       // Captura cada parâmetro UTM se existir
+      // Valores vêm da URL (controlados por qualquer visitante): sanitiza antes de usar no targeting
       utmParamsList.forEach(param => {
-        const value = urlParams.get(param);
+        const raw = urlParams.get(param);
+        const value = raw ? sanitizeTargetingValue(raw) : '';
         if (value) {
           this.utmParams[param] = value;
         }
       });
-      
+
       // Log dos parâmetros UTM capturados
       if (Object.keys(this.utmParams).length > 0) {
-        console.log('Parâmetros UTM capturados:', this.utmParams);
+        this.log('Parâmetros UTM capturados:', this.utmParams);
       }
     }
 
@@ -369,14 +448,11 @@
         slotConfig.isLoaded = true;
       }
       
-      // Verifica se o anúncio está vazio
-      if (event.isEmpty) return;
-      
-      // Obtém o tamanho do anúncio
+      // Obtém o tamanho do anúncio (null quando o slot volta vazio)
       const size = event.size;
-      
+
       // Se o tamanho for um array [width, height]
-      if (Array.isArray(size) && size.length === 2) {
+      if (!event.isEmpty && Array.isArray(size) && size.length === 2) {
         const [width, height] = size;
         
         // Armazena o tamanho real do slot
@@ -389,7 +465,7 @@
         this.applyRealSize(element, width, height, position);
       }
       
-      // Executa listeners personalizados
+      // Executa listeners personalizados (também em slots vazios: use event.isEmpty para tratar no-fill)
       if (this.slotRenderEndedListeners.has(slotId)) {
         const listeners = this.slotRenderEndedListeners.get(slotId);
         listeners.forEach(listener => listener(event));
@@ -482,51 +558,41 @@
         return;
       }
 
-      // Limpa slots existentes
-      this.slots.clear();
-      
-      // Reinicia os contadores de posição
-      this.positionCounters = {};
+      // Remove do GPT os slots cujos elementos saíram do DOM (navegação em SPA)
+      this.cleanupRemovedSlots();
 
-      // Encontra todas as divs com classe 'pubad'
+      // Próximo índice de cada posição = maior índice ainda em uso + 1
+      const nextIndex = {};
+      this.slots.forEach((slotConfig) => {
+        nextIndex[slotConfig.position] = Math.max(nextIndex[slotConfig.position] || 0, slotConfig.index);
+      });
+
+      // Processa apenas as divs '.pubad' que ainda não foram registradas
+      // (redefinir slots existentes falharia no GPT e perderia o estado isLoaded/isVisible)
       const adDivs = document.querySelectorAll('.pubad');
       
-      // Primeiro passo: contar quantas divs existem para cada posição
-      adDivs.forEach((div) => {
-        const position = div.dataset.pos || 'default';
-        if (!this.positionCounters[position]) {
-          this.positionCounters[position] = 0;
-        }
-        this.positionCounters[position]++;
-      });
-      
-      // Segundo passo: processar cada div e atribuir índice sequencial
-      const processedPositions = {};
-      
-      adDivs.forEach((div, index) => {
-        const element = div;
-        const id = element.id || `ad-slot-${index}`;
-        
-        // Se não tiver ID, atribui um
+      adDivs.forEach((element) => {
+        if (element.id && this.slots.has(element.id) && this.slots.get(element.id).element === element) return;
+
+        // Se não tiver ID, gera um único (contador crescente + checagem no DOM)
         if (!element.id) {
+          let id;
+          do {
+            id = `ad-slot-${this.slotIdCounter++}`;
+          } while (document.getElementById(id));
           element.id = id;
         }
+        const id = element.id;
         
         // Obtém a posição do atributo data-pos ou usa 'default'
         const position = element.dataset.pos || 'default';
         
-        // Inicializa o contador para esta posição se necessário
-        if (!processedPositions[position]) {
-          processedPositions[position] = 0;
-        }
+        // Índice sequencial da posição (ex: meio_1, meio_2)
+        const index = (nextIndex[position] || 0) + 1;
+        nextIndex[position] = index;
+        const positionWithIndex = `${position}_${index}`;
         
-        // Incrementa o contador para esta posição
-        processedPositions[position]++;
-        
-        // Cria a posição com índice sequencial (ex: meio_1, meio_2)
-        const positionWithIndex = `${position}_${processedPositions[position]}`;
-        
-        // Atualiza o atributo data-pos com o valor enumerado
+        // Registra o índice no elemento
         element.dataset.posIndex = positionWithIndex;
         
         // Obtém o mapeamento de tamanhos para esta posição
@@ -538,12 +604,15 @@
         // Configura o slot
         const slotConfig = {
           id,
+          element,
           sizes: currentSizes,
           sizeMapping,
           position,
+          index,
           positionWithIndex,
           isLoaded: false,
-          isVisible: false
+          isVisible: false,
+          gptSlot: null
         };
         
         this.slots.set(id, slotConfig);
@@ -552,12 +621,56 @@
         this.defineSlot(slotConfig);
       });
 
-      // Configura o refresh automático se habilitado
-      this.setupRefresh();
+      // Contadores de posição (slots ativos)
+      this.positionCounters = {};
+      this.slots.forEach((slotConfig) => {
+        this.positionCounters[slotConfig.position] = (this.positionCounters[slotConfig.position] || 0) + 1;
+      });
+
+      // Configura o refresh automático se habilitado (e ainda não agendado)
+      if (!this.refreshTimeout) {
+        this.setupRefresh();
+      }
       
       // Log para debug
-      console.log('Posições detectadas:', this.positionCounters);
-      console.log('Slots configurados:', this.slots);
+      this.log('Posições detectadas:', this.positionCounters);
+      this.log('Slots configurados:', this.slots);
+    }
+
+    /**
+     * Destrói no GPT os slots cujos elementos não estão mais no documento
+     * @private
+     */
+    cleanupRemovedSlots() {
+      const removed = [];
+      this.slots.forEach((slotConfig, id) => {
+        // Elemento removido ou substituído por outro com o mesmo ID (re-render do framework)
+        if (document.getElementById(id) !== slotConfig.element) {
+          removed.push(slotConfig);
+          this.slots.delete(id);
+          this.slotSizes.delete(id);
+        }
+      });
+
+      const gptSlots = removed.map(slotConfig => slotConfig.gptSlot).filter(Boolean);
+      if (gptSlots.length > 0) {
+        this.googletag.cmd.push(() => {
+          this.googletag.destroySlots(gptSlots);
+        });
+        this.log(`${gptSlots.length} slot(s) removido(s) do GPT`);
+      }
+    }
+
+    /**
+     * Retorna o slot do GPT associado a um ID de elemento
+     * @param {string} slotId
+     * @returns {Object|undefined}
+     * @private
+     */
+    getGptSlot(slotId) {
+      const slotConfig = this.slots.get(slotId);
+      if (slotConfig && slotConfig.gptSlot) return slotConfig.gptSlot;
+      return this.googletag.pubads().getSlots().find(slot => slot.getSlotElementId() === slotId);
     }
 
     /**
@@ -569,9 +682,14 @@
       if (!slotConfig || slotConfig.isLoaded) return;
       
       this.googletag.cmd.push(() => {
+        const slot = this.getGptSlot(slotId);
+        if (!slot) {
+          console.warn(`[GoogleAdManager] Slot ${slotId} não encontrado no GPT.`);
+          return;
+        }
         // Solicita o anúncio
-        this.googletag.pubads().refresh([this.googletag.pubads().getSlots().find(slot => slot.getSlotElementId() === slotId)]);
-        console.log(`Anúncio ${slotId} carregado`);
+        this.googletag.pubads().refresh([slot]);
+        this.log(`Anúncio ${slotId} carregado`);
       });
     }
 
@@ -595,10 +713,13 @@
         );
         
         if (!slot) {
-          console.warn(`Não foi possível definir o slot: ${config.id}`);
+          console.warn(`[GoogleAdManager] Não foi possível definir o slot: ${config.id}`);
           return;
         }
-        
+
+        // Guarda a referência para refresh/destroy sem varrer getSlots()
+        config.gptSlot = slot;
+
         // Adiciona o mapeamento de tamanhos responsivos
         if (config.sizeMapping && config.sizeMapping.length > 0) {
           const sizeMapping = this.googletag.sizeMapping();
@@ -660,28 +781,19 @@
       // Verifica se o refresh está habilitado
       if (this.config.refresh && this.config.refresh > 0) {
         const refreshInterval = this.config.refresh * 1000; // Converte para milissegundos
+
+        // Marca o início do ciclo para o cálculo do listener de visibilidade
+        if (!this.lastRefreshTime) {
+          this.lastRefreshTime = Date.now();
+        }
         
-        // Configura o refresh automático
+        // Configura o refresh automático (o listener de visibilidade é registrado uma única vez no init)
         this.refreshTimeout = setTimeout(() => {
+          this.refreshTimeout = null;
           this.refreshAds();
           // Configura o próximo refresh
           this.setupRefresh();
         }, refreshInterval);
-        
-        // Alternativa: usar visibilidade da página para gerenciar refresh
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            // Verifica se passou tempo suficiente desde o último refresh
-            const now = Date.now();
-            const timeSinceLastRefresh = now - this.lastRefreshTime;
-            
-            if (timeSinceLastRefresh >= refreshInterval) {
-              this.refreshAds();
-              // Reconfigura o timeout
-              this.setupRefresh();
-            }
-          }
-        });
       }
     }
 
@@ -733,6 +845,13 @@
      */
     refreshAds() {
       if (!this.initialized) return;
+
+      // Não atualiza anúncios com a aba em segundo plano (política de refresh do GAM).
+      // Ao voltar para a aba, o listener de visibilidade faz o refresh pendente.
+      if (document.hidden) {
+        this.log('Refresh ignorado: aba em segundo plano');
+        return;
+      }
       
       this.googletag.cmd.push(() => {
         // Se deve atualizar apenas anúncios visíveis
@@ -743,7 +862,7 @@
           this.slots.forEach((config, id) => {
             const element = document.getElementById(id);
             if (element && this.isElementVisible(element)) {
-              const slot = this.googletag.pubads().getSlots().find(s => s.getSlotElementId() === id);
+              const slot = this.getGptSlot(id);
               if (slot) {
                 visibleSlots.push(slot);
               }
@@ -753,12 +872,12 @@
           // Atualiza apenas os slots visíveis
           if (visibleSlots.length > 0) {
             this.googletag.pubads().refresh(visibleSlots);
-            console.log(`Atualizados ${visibleSlots.length} anúncios visíveis em ${new Date().toLocaleTimeString()}`);
+            this.log(`Atualizados ${visibleSlots.length} anúncios visíveis em ${new Date().toLocaleTimeString()}`);
           }
         } else {
           // Atualiza todos os anúncios
           this.googletag.pubads().refresh();
-          console.log(`Todos os anúncios atualizados em ${new Date().toLocaleTimeString()}`);
+          this.log(`Todos os anúncios atualizados em ${new Date().toLocaleTimeString()}`);
         }
         
         // Registra o timestamp do refresh
@@ -890,7 +1009,7 @@
       Object.assign(this.config, config);
       
       // Atualiza o PPID se visitorEmailHash foi alterado
-      if (config.visitorEmailHash !== undefined && this.initialized) {
+      if (config.visitorEmailHash && this.initialized && this.isValidPpid(config.visitorEmailHash)) {
         this.googletag.cmd.push(() => {
           this.googletag.pubads().setPublisherProvidedId(this.config.visitorEmailHash);
         });
@@ -935,6 +1054,9 @@
 
   // Cria uma instância global do AdManager
   const adManager = new AdManager();
+
+  // Evita registrar resize/MutationObserver mais de uma vez em chamadas repetidas de init()
+  let facadeSetupDone = false;
   
   // Expõe a API pública
   window.GoogleAdManager = {
@@ -947,10 +1069,17 @@
       // Atualiza a configuração
       Object.assign(adManager.config, config);
       
-      // Inicializa o AdManager
+      // Inicializa o AdManager (rejeita se o gpt.js for bloqueado)
       return adManager.init().then(() => {
         // Detecta os slots de anúncios
         adManager.detectAdSlots();
+
+        // Listeners globais (resize, MutationObserver) são configurados uma única vez,
+        // mesmo que init() seja chamado várias vezes
+        if (facadeSetupDone) return;
+        facadeSetupDone = true;
+
+        adManager.log(`v${VERSION} inicializado`);
         
         // Configura o listener de redimensionamento
         adManager.setupResizeListener();
@@ -964,7 +1093,8 @@
           
           for (const mutation of mutations) {
             if (mutation.type === 'childList') {
-              for (const node of mutation.addedNodes) {
+              // Novos slots (addedNodes) ou slots removidos em navegação SPA (removedNodes)
+              for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
                 if (node.nodeType === Node.ELEMENT_NODE) {
                   // Primeiro verifica se o próprio nó é o anúncio (muito rápido)
                   if (node.classList && node.classList.contains('pubad')) {

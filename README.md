@@ -43,7 +43,7 @@ Em qualquer lugar da página, para engatilhar um banner, coloque uma `div` com a
 ## ✨ Features
 
 - **Alta Performance:** Observers otimizados com _debounce_ e Lazy Load nativo garantem impacto quase nulo na renderização da Thread Principal (100% Core Web Vitals friendly).
-- **Refresh Inteligente:** Banners são recarregados por tempo especificado **apenas** quando estão sendo vistos na tela (`refreshOnlyVisible`).
+- **Refresh Inteligente:** Banners são recarregados por tempo especificado **apenas** quando estão sendo vistos na tela (`refreshOnlyVisible`) e nunca com a aba em segundo plano.
 - **Targeting Dinâmico & UTM:** Captura e acopla automaticamente qualquer parâmetro UTM (`utm_source`, `utm_campaign`, etc.) direto no targeting do banner. Variáveis customizadas como autor e categoria de CMS também são passadas de forma direta.
 - **Integração NAVEGG nativa:** Injeta dados de persona guardados no localStorage como targetings `nvg_*`, elevando o CPM.
 - **Design Líquido & Otimização:** Auto-centralização inteligente de banners e uso de margens negativas configuradas para Banners Over-Size.
@@ -65,9 +65,10 @@ No método `GoogleAdManager.init(config)`, as seguintes opções estão disponí
 | `enableSingleRequest`|boolean| `false` | Se ligado, descarrega SRA. Padrão falso permite Async fluído. |
 | `captureUtmParams` | boolean| `true` | Injeta URL `utm_*` como targeting dos ads da view. |
 | `nvgAnalytics` | string | `null` | String da chave do Navegg no localStorage para parse de audience. |
-| `visitorEmailHash`| string | `null` | PPID hash criptografado para audiência Google direta. |
+| `visitorEmailHash`| string | `null` | PPID: hash (hex/base64, 22–150 caracteres) do identificador do usuário. Valores fora desse formato (ex.: e-mail em texto puro) são ignorados. |
 | `centering` | boolean | `false` | Centraliza banner independente do tamanho original recebido. |
 | `applyNegativeMargin`|boolean | `false` | Permite margin out-of-bounds (marginConfig parameter). |
+| `debug` | boolean | `false` | Exibe logs de depuração no console (slots, UTMs, refreshes). |
 
 _As categorias Custom (targeting de CMS)_:
 Podem ser mapeadas direto via chaves reservadas como `pagePostAuthor`, `pagePostTermsCat` (array/string), `pageAttributes`, `postID`.
@@ -79,7 +80,13 @@ Podem ser mapeadas direto via chaves reservadas como `pagePostAuthor`, `pagePost
 O objeto `GoogleAdManager` expõe globalmente funções poderosas para SPA ou scripts extras:
 
 ### `GoogleAdManager.init(config)`
-Processa os parâmetros e insere as bibliotecas base. Monitora proativamente (via MutationObserver debounced) a página para qualquer `div.pubad` recém-chegada via JS.
+Processa os parâmetros e insere as bibliotecas base. Monitora proativamente (via MutationObserver debounced) a página para qualquer `div.pubad` recém-chegada via JS, e destrói no GPT os slots cujas divs foram removidas (navegação em SPA).
+
+Retorna uma Promise que **rejeita** se o `gpt.js` não puder ser carregado (ex.: adblocker). Pode ser chamado mais de uma vez com segurança.
+```javascript
+GoogleAdManager.init({ networkCode: '1234567', adUnitPath: '/rede/site' })
+  .catch(() => { /* gpt.js bloqueado: esconder espaços, fallback etc. */ });
+```
 
 ### `GoogleAdManager.updateConfig(config)`
 Permite injetar um novo UserHash PPI (ex: após usuário realizar login num SPA) ou renovar dados sem recarregar a tela.
