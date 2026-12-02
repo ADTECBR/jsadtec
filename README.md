@@ -69,6 +69,7 @@ No método `GoogleAdManager.init(config)`, as seguintes opções estão disponí
 | `centering` | boolean | `false` | Centraliza banner independente do tamanho original recebido. |
 | `applyNegativeMargin`|boolean | `false` | Permite margin out-of-bounds (marginConfig parameter). |
 | `bottomAnchor` | boolean/string | `false` | Publica o formato **BOTTOM_ANCHOR** (anúncio fixo no rodapé). Aceita `true` ou `'yes'`. |
+| `bottomAnchorAvoid` | string/array | `null` | Seletores extras de elementos fixos no rodapé que devem subir enquanto o anchor estiver visível (ex.: `'#back-top'`). |
 | `debug` | boolean | `false` | Exibe logs de depuração no console (slots, UTMs, refreshes). |
 
 _As categorias Custom (targeting de CMS)_:
@@ -87,7 +88,15 @@ GoogleAdManager.init({
 ```
 
 - Usa o mesmo `adUnitPath` dos demais slots, com targeting `pos=bottom_anchor` (e os UTMs, se capturados). Para segmentar no GAM, crie line items com o key-value `pos = bottom_anchor`.
-- O GPT cria, posiciona e oferece o botão de fechar sozinho. Se a página/dispositivo não suportar o formato, ele simplesmente não é exibido.
+- O GPT cria, posiciona e oferece o botão de recolher sozinho. Se a página/dispositivo não suportar o formato, ele simplesmente não é exibido.
+- **Sem sobreposição:** enquanto o anchor estiver visível, widgets fixos no rodapé sobem exatamente a altura dele (e descem quando o usuário recolhe o anchor). Já vem configurado para o **AdOpt** e o **One Tap do Google** ("Fazer login com o Google"); outros elementos do tema podem ser incluídos com `bottomAnchorAvoid`:
+
+```javascript
+bottomAnchor: 'yes',
+bottomAnchorAvoid: ['#back-top', '.botao-whatsapp']
+```
+
+- Elementos fixos no topo (ex.: One Tap no desktop) não são movidos. Para ajustes via CSS, a lib também expõe a classe `html.gam-bottom-anchor-on` e a variável `--gam-bottom-anchor-height`.
 
 ---
 

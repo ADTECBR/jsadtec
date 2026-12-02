@@ -1,4 +1,6 @@
 // Google AdManager - Script Simplificado
+// Versão 4.4.0 - BOTTOM_ANCHOR não sobrepõe mais widgets fixos do rodapé (AdOpt, One Tap do Google,
+//                botões do tema): eles sobem a altura visível do anchor (config `bottomAnchorAvoid`).
 // Versão 4.3.0 - Nova feature: formato BOTTOM_ANCHOR (anúncio fixo no rodapé) via config `bottomAnchor`.
 //                Valores vazios/'undefined'/'null' (variáveis do GTM sem valor) são ignorados no targeting e no PPID.
 // Versão 4.2.0 - Correções: vazamento de listeners no refresh, IDs duplicados em SPA,
@@ -34,6 +36,8 @@
  * @property {string} [nvgAnalytics] - String do Analytics da Navegg
  * @property {boolean} [debug=false] - Exibe logs de depuração no console
  * @property {boolean|string} [bottomAnchor=false] - Publica o formato BOTTOM_ANCHOR (true ou 'yes')
+ * @property {string|string[]} [bottomAnchorAvoid] - Seletores extras de elementos fixos no rodapé que devem
+ *   subir enquanto o anchor estiver visível (somados aos padrões: AdOpt e One Tap do Google)
  */
 
 /**
@@ -69,7 +73,7 @@
   // Namespace global
   window.GoogleAdManager = window.GoogleAdManager || {};
 
-  const VERSION = '4.3.0';
+  const VERSION = '4.4.0';
 
   // Limites de key-values do GAM: valores com até 40 caracteres e sem caracteres reservados
   const MAX_TARGETING_VALUE_LENGTH = 40;
@@ -77,6 +81,13 @@
 
   // PPID: alfanumérico (hex/base64/uuid), entre 22 e 150 caracteres e nunca PII em texto puro
   const PPID_PATTERN = /^[A-Za-z0-9+/=_-]{22,150}$/;
+
+  // Widgets de terceiros fixos no rodapé que o BOTTOM_ANCHOR cobriria
+  const DEFAULT_ANCHOR_AVOID = [
+    '[id^="adopt-"]',                // AdOpt (ícone e banner de consentimento)
+    '#credential_picker_container',  // Google One Tap ("Fazer login com o Google")
+    '#credential_picker_iframe'
+  ];
 
   /**
    * Indica se um valor está vazio. Inclui os textos 'undefined'/'null', que o Google Tag Manager
@@ -133,6 +144,7 @@
     visitorEmailHash: null,
     nvgAnalytics: null,
     bottomAnchor: false, // true ou 'yes' publica o anúncio fixo no rodapé (BOTTOM_ANCHOR)
+    bottomAnchorAvoid: null, // seletores extras a desviar do anchor (ex.: '#back-top' ou ['#back-top', '.whatsapp'])
     debug: false
   };
 
@@ -214,6 +226,8 @@
       this.slotIdCounter = 0; // Contador global e crescente para IDs gerados (evita IDs duplicados em SPA)
       this.visibilityListenerAttached = false;
       this.anchorSlot = null; // Slot out-of-page BOTTOM_ANCHOR (quando habilitado)
+      this.anchorOffset = 0; // Altura visível do anchor (px), usada para subir widgets do rodapé
+      this.anchorWatch = null; // Observers do anchor/DOM enquanto o anchor está ativo
     }
 
     /**
@@ -238,6 +252,129 @@
       const netCode = this.config.networkCode.toString().startsWith('/') ? this.config.networkCode : `/${this.config.networkCode}`;
       const unitPath = this.config.adUnitPath.startsWith('/') ? this.config.adUnitPath : `/${this.config.adUnitPath}`;
       return `${netCode}${unitPath}`;
+    }
+
+    /**
+     * Lista de seletores a desviar do anchor (padrões + config.bottomAnchorAvoid)
+     * @returns {string}
+     * @private
+     */
+    getAnchorAvoidSelector() {
+      let extra = this.config.bottomAnchorAvoid;
+      if (typeof extra === 'string') extra = extra.split(',');
+      const list = DEFAULT_ANCHOR_AVOID.concat(Array.isArray(extra) ? extra : [])
+        .map(sel => String(sel).trim())
+        .filter(sel => {
+          if (!sel) return false;
+          try { document.querySelector(sel); return true; }
+          catch (e) { console.warn(`[GoogleAdManager] bottomAnchorAvoid: seletor inválido "${sel}"`); return false; }
+        });
+      return list.join(',');
+    }
+
+    /**
+     * Altura (px) do anchor que está efetivamente visível no rodapé.
+     * Usa o `bottom` inline que o GPT define (0 = aberto, -90px = recolhido), que já é o valor final
+     * mesmo durante a animação, para os widgets subirem/descerem junto com o anchor.
+     * @param {HTMLElement} el
+     * @returns {number}
+     * @private
+     */
+    measureAnchor(el) {
+      if (!el || !el.isConnected) return 0;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return 0;
+      const height = el.offsetHeight;
+      const bottom = parseFloat(el.style.bottom || cs.bottom) || 0;
+      return Math.max(0, Math.min(height, Math.round(height + bottom)));
+    }
+
+    /**
+     * Sobe (via `translate`) os widgets fixos do rodapé para não ficarem atrás do anchor.
+     * Só afeta elementos fixed/sticky ancorados na parte de baixo da tela; elementos no topo
+     * (ex.: One Tap no desktop) não são movidos.
+     * @private
+     */
+    applyAnchorAvoidance() {
+      const selector = this.anchorSelector;
+      if (!selector) return;
+      const offset = this.anchorOffset;
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+
+      document.querySelectorAll(selector).forEach((el) => {
+        // Evita mover duas vezes um elemento dentro de outro que já casou com a lista
+        if (el.parentElement && el.parentElement.closest(selector)) return;
+
+        const applied = parseFloat(el.dataset.gamAnchorShift || '0');
+        const cs = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        // Posição original (sem o deslocamento que já aplicamos)
+        const originalBottom = rect.bottom + applied;
+        const isBottomFixed = (cs.position === 'fixed' || cs.position === 'sticky') &&
+          rect.height > 0 && rect.height < vh * 0.6 && originalBottom > vh - Math.max(offset, applied) - 160;
+
+        if (offset > 0 && isBottomFixed) {
+          if (applied !== offset) {
+            el.style.setProperty('transition', 'translate .3s ease', 'important');
+            el.style.setProperty('translate', `0 -${offset}px`, 'important');
+            el.dataset.gamAnchorShift = String(offset);
+          }
+        } else if (applied) {
+          el.style.removeProperty('translate');
+          delete el.dataset.gamAnchorShift;
+        }
+      });
+    }
+
+    /**
+     * Passa a acompanhar o anchor (abrir/recolher/remover) e o surgimento de widgets no rodapé
+     * @param {HTMLElement} el - Elemento <ins> do anchor criado pelo GPT
+     * @private
+     */
+    startAnchorAvoidance(el) {
+      if (!el) return;
+      this.stopAnchorAvoidance();
+      this.anchorSelector = this.getAnchorAvoidSelector();
+
+      let scheduled = null;
+      const update = () => {
+        scheduled = null;
+        this.anchorOffset = this.measureAnchor(el);
+        document.documentElement.style.setProperty('--gam-bottom-anchor-height', `${this.anchorOffset}px`);
+        document.documentElement.classList.toggle('gam-bottom-anchor-on', this.anchorOffset > 0);
+        this.applyAnchorAvoidance();
+      };
+      const schedule = () => {
+        if (!scheduled) scheduled = window.setTimeout(update, 100);
+      };
+
+      // Mudanças no próprio anchor (o GPT altera o style ao recolher/expandir)
+      const anchorObserver = new MutationObserver(schedule);
+      anchorObserver.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden'] });
+      // Widgets que aparecem depois (One Tap, banner de consentimento) e remoção do anchor
+      const domObserver = new MutationObserver(schedule);
+      domObserver.observe(document.documentElement, { childList: true, subtree: true });
+      window.addEventListener('resize', schedule);
+
+      this.anchorWatch = { anchorObserver, domObserver, schedule };
+      update();
+    }
+
+    /**
+     * Para de acompanhar o anchor e devolve os widgets à posição original
+     * @private
+     */
+    stopAnchorAvoidance() {
+      if (this.anchorWatch) {
+        this.anchorWatch.anchorObserver.disconnect();
+        this.anchorWatch.domObserver.disconnect();
+        window.removeEventListener('resize', this.anchorWatch.schedule);
+        this.anchorWatch = null;
+      }
+      this.anchorOffset = 0;
+      document.documentElement.style.removeProperty('--gam-bottom-anchor-height');
+      document.documentElement.classList.remove('gam-bottom-anchor-on');
+      this.applyAnchorAvoidance();
     }
 
     /**
@@ -527,6 +664,11 @@
       // O BOTTOM_ANCHOR tem layout próprio controlado pelo GPT: não mexer em tamanho/margens
       if (this.anchorSlot && event.slot === this.anchorSlot) {
         this.log(`BOTTOM_ANCHOR renderizado${event.isEmpty ? ' (vazio)' : ''}`);
+        if (event.isEmpty) {
+          this.stopAnchorAvoidance();
+        } else {
+          this.startAnchorAvoidance(document.getElementById(event.slot.getSlotElementId()));
+        }
         return;
       }
 
