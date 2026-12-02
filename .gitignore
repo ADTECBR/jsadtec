@@ -1,2 +1,8 @@
 # Kit de agentes local (Antigravity): mantido só na máquina, fora do repositório
 .agent/
+
+# Guia local do Claude Code (não faz parte da lib)
+CLAUDE.md
+
+# Caso alguém instale dependências localmente
+node_modules/

@@ -142,6 +142,32 @@ GoogleAdManager.setPositionMargin('topo', { left: -20, right: -20 });
 
 ---
 
+## 🛠️ Usando em outro projeto (fork) e gerando o `.min.js`
+
+O código-fonte comentado é o `google-admanager.js`; o `google-admanager.min.js` é a versão de produção, gerada a partir dele. Não há build complexo: só a minificação com o [terser](https://terser.org).
+
+1. **Clone** o repositório (ou baixe uma [versão/tag](../../tags)).
+2. **Ajuste os domínios** em `ALLOWED_DOMAINS`, no início do `google-admanager.js`: coloque os seus, ou deixe `[]` para liberar qualquer domínio.
+3. (Opcional) **Adapte os tamanhos por posição** em `adSizesByPosition`, ou use `GoogleAdManager.addPosition()` no site.
+4. **Gere o `.min.js`**. Requer [Node.js](https://nodejs.org) 18+; não é preciso instalar nada além disso:
+
+   ```bash
+   npm run build
+   ```
+
+   O comando roda o terser em versão fixa (via `npx`) e sobrescreve o `google-admanager.min.js`. Equivalente, sem o `package.json`:
+
+   ```bash
+   npx terser google-admanager.js -o google-admanager.min.js --compress --mangle
+   ```
+
+   Sem Node.js? Cole o `google-admanager.js` em um minificador online baseado no terser e salve o resultado como `google-admanager.min.js`.
+5. **Hospede** o `google-admanager.min.js` no seu servidor/CDN e use essa URL na tag `<script>`.
+
+> Sempre que editar o `google-admanager.js`, gere o `.min.js` de novo: é ele que os sites carregam.
+
+---
+
 ## 📜 License
 
 [MIT](LICENSE) © Luciano Rocha / AD TEC — uso, cópia e modificação livres, sem garantia.
