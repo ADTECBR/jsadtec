@@ -73,6 +73,7 @@ No método `GoogleAdManager.init(config)`, as seguintes opções estão disponí
 | `centering` | boolean | `false` | Centraliza banner independente do tamanho original recebido. |
 | `applyNegativeMargin`|boolean | `false` | Permite margin out-of-bounds (marginConfig parameter). |
 | `bottomAnchor` | boolean/string | `false` | Publica o formato **BOTTOM_ANCHOR** (anúncio fixo no rodapé). Aceita `true` ou `'yes'`. |
+| `bottomAnchorSpacing` | boolean | `true` | Espaço no fim da página igual à altura visível do anchor (some quando ele é recolhido). `false` = sem espaço (o anchor cobre o fim do rodapé). |
 | `bottomAnchorAvoid` | string/array | `null` | Seletores extras de elementos fixos no rodapé que devem subir enquanto o anchor estiver visível (ex.: `'#back-top'`). |
 | `debug` | boolean | `false` | Exibe logs de depuração no console (slots, UTMs, refreshes). |
 
@@ -100,6 +101,7 @@ bottomAnchor: 'yes',
 bottomAnchorAvoid: ['#back-top', '.botao-whatsapp']
 ```
 
+- **Espaço no fim da página:** o GPT reserva um padding fixo (120px) no `<body>`, que sobrava como faixa vazia sob o rodapé, inclusive com o anchor recolhido. A lib ajusta esse espaço à altura visível do anchor (`bottomAnchorSpacing: false` remove o espaço).
 - Elementos fixos no topo (ex.: One Tap no desktop) não são movidos. Para ajustes via CSS, a lib também expõe a classe `html.gam-bottom-anchor-on` e a variável `--gam-bottom-anchor-height`.
 
 ---

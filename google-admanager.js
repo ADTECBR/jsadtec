@@ -1,4 +1,7 @@
 // Google AdManager - Script Simplificado
+// Versão 4.6.0 - BOTTOM_ANCHOR: o espaço que o GPT reserva no fim da página (padding fixo de 120px no body,
+//                mesmo com o anchor recolhido) passa a ter exatamente a altura visível do anchor
+//                (config `bottomAnchorSpacing`).
 // Versão 4.5.0 - Whitelist de domínios (ALLOWED_DOMAINS): a lib só roda nos domínios autorizados.
 // Versão 4.4.0 - BOTTOM_ANCHOR não sobrepõe mais widgets fixos do rodapé (AdOpt, One Tap do Google,
 //                botões do tema): eles sobem a altura visível do anchor (config `bottomAnchorAvoid`).
@@ -39,6 +42,8 @@
  * @property {boolean|string} [bottomAnchor=false] - Publica o formato BOTTOM_ANCHOR (true ou 'yes')
  * @property {string|string[]} [bottomAnchorAvoid] - Seletores extras de elementos fixos no rodapé que devem
  *   subir enquanto o anchor estiver visível (somados aos padrões: AdOpt e One Tap do Google)
+ * @property {boolean|string} [bottomAnchorSpacing=true] - Espaço no fim da página igual à altura visível do
+ *   anchor (true) ou nenhum espaço (false/'no'), no lugar do padding fixo que o GPT aplica
  */
 
 /**
@@ -74,7 +79,7 @@
   // Namespace global
   window.GoogleAdManager = window.GoogleAdManager || {};
 
-  const VERSION = '4.5.0';
+  const VERSION = '4.6.0';
 
   /**
    * Domínios autorizados a usar esta cópia da biblioteca (subdomínios incluídos:
@@ -177,6 +182,7 @@
     nvgAnalytics: null,
     bottomAnchor: false, // true ou 'yes' publica o anúncio fixo no rodapé (BOTTOM_ANCHOR)
     bottomAnchorAvoid: null, // seletores extras a desviar do anchor (ex.: '#back-top' ou ['#back-top', '.whatsapp'])
+    bottomAnchorSpacing: true, // espaço no fim da página = altura visível do anchor (false = sem espaço)
     debug: false
   };
 
@@ -359,6 +365,24 @@
     }
 
     /**
+     * Ajusta o espaço no fim da página ao anchor. O GPT aplica um padding fixo no body (120px), que
+     * sobra como faixa vazia sob o rodapé, principalmente com o anchor recolhido (5px visíveis).
+     * @private
+     */
+    applyAnchorSpacing() {
+      const body = document.body;
+      if (!body) return;
+      const spacing = this.config.bottomAnchorSpacing;
+      const withSpacing = !(spacing === false || spacing === 0 ||
+        (typeof spacing === 'string' && ['no', 'nao', 'não', 'false', '0', 'off'].includes(spacing.trim().toLowerCase())));
+      const desired = `${this.bodyBasePadding + (withSpacing ? this.anchorOffset : 0)}px`;
+      // Só escreve se mudou (evita laço com o MutationObserver do body)
+      if (body.style.getPropertyValue('padding-bottom') !== desired || body.style.getPropertyPriority('padding-bottom') !== 'important') {
+        body.style.setProperty('padding-bottom', desired, 'important');
+      }
+    }
+
+    /**
      * Passa a acompanhar o anchor (abrir/recolher/remover) e o surgimento de widgets no rodapé
      * @param {HTMLElement} el - Elemento <ins> do anchor criado pelo GPT
      * @private
@@ -369,12 +393,18 @@
       this.anchorSelector = this.getAnchorAvoidSelector();
 
       let scheduled = null;
+      // Padding-bottom original do tema (sem o padding inline que o GPT coloca no body)
+      const body = document.body;
+      body.style.removeProperty('padding-bottom');
+      this.bodyBasePadding = parseFloat(getComputedStyle(body).paddingBottom) || 0;
+
       const update = () => {
         scheduled = null;
         this.anchorOffset = this.measureAnchor(el);
         document.documentElement.style.setProperty('--gam-bottom-anchor-height', `${this.anchorOffset}px`);
         document.documentElement.classList.toggle('gam-bottom-anchor-on', this.anchorOffset > 0);
         this.applyAnchorAvoidance();
+        this.applyAnchorSpacing();
       };
       const schedule = () => {
         if (!scheduled) scheduled = window.setTimeout(update, 100);
@@ -387,8 +417,11 @@
       const domObserver = new MutationObserver(schedule);
       domObserver.observe(document.documentElement, { childList: true, subtree: true });
       window.addEventListener('resize', schedule);
+      // O GPT reaplica o padding do body: reagir para manter o valor correto
+      const bodyObserver = new MutationObserver(schedule);
+      bodyObserver.observe(body, { attributes: true, attributeFilter: ['style'] });
 
-      this.anchorWatch = { anchorObserver, domObserver, schedule };
+      this.anchorWatch = { anchorObserver, domObserver, bodyObserver, schedule };
       update();
     }
 
@@ -400,8 +433,11 @@
       if (this.anchorWatch) {
         this.anchorWatch.anchorObserver.disconnect();
         this.anchorWatch.domObserver.disconnect();
+        this.anchorWatch.bodyObserver.disconnect();
         window.removeEventListener('resize', this.anchorWatch.schedule);
         this.anchorWatch = null;
+        // Devolve o padding do body ao tema
+        if (document.body) document.body.style.removeProperty('padding-bottom');
       }
       this.anchorOffset = 0;
       document.documentElement.style.removeProperty('--gam-bottom-anchor-height');
