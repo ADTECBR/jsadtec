@@ -1,4 +1,5 @@
 // Google AdManager - Script Simplificado
+// Versão 4.3.0 - Nova feature: formato BOTTOM_ANCHOR (anúncio fixo no rodapé) via config `bottomAnchor`.
 // Versão 4.2.0 - Correções: vazamento de listeners no refresh, IDs duplicados em SPA,
 //                detecção incremental de slots, tratamento de falha no gpt.js, init idempotente,
 //                sanitização de UTMs, validação de PPID, logs atrás da flag `debug`.
@@ -31,6 +32,7 @@
  * @property {string} [visitorEmailHash] - Hash do email do visitante para PPID
  * @property {string} [nvgAnalytics] - String do Analytics da Navegg
  * @property {boolean} [debug=false] - Exibe logs de depuração no console
+ * @property {boolean|string} [bottomAnchor=false] - Publica o formato BOTTOM_ANCHOR (true ou 'yes')
  */
 
 /**
@@ -66,7 +68,7 @@
   // Namespace global
   window.GoogleAdManager = window.GoogleAdManager || {};
 
-  const VERSION = '4.2.0';
+  const VERSION = '4.3.0';
 
   // Limites de key-values do GAM: valores com até 40 caracteres e sem caracteres reservados
   const MAX_TARGETING_VALUE_LENGTH = 40;
@@ -113,6 +115,7 @@
     postID: null,
     visitorEmailHash: null,
     nvgAnalytics: null,
+    bottomAnchor: false, // true ou 'yes' publica o anúncio fixo no rodapé (BOTTOM_ANCHOR)
     debug: false
   };
 
@@ -193,6 +196,63 @@
       this.initPromise = null; // Garante que o gpt.js seja injetado uma única vez
       this.slotIdCounter = 0; // Contador global e crescente para IDs gerados (evita IDs duplicados em SPA)
       this.visibilityListenerAttached = false;
+      this.anchorSlot = null; // Slot out-of-page BOTTOM_ANCHOR (quando habilitado)
+    }
+
+    /**
+     * Interpreta flags que podem vir como boolean ou string ("yes", "sim", "true", "1")
+     * @param {*} value
+     * @returns {boolean}
+     */
+    isEnabled(value) {
+      if (value === true || value === 1) return true;
+      if (typeof value === 'string') {
+        return ['yes', 'sim', 'true', '1', 'on'].includes(value.trim().toLowerCase());
+      }
+      return false;
+    }
+
+    /**
+     * Caminho completo da unidade de anúncio (/networkCode/adUnitPath)
+     * @returns {string}
+     * @private
+     */
+    getAdUnitPath() {
+      const netCode = this.config.networkCode.toString().startsWith('/') ? this.config.networkCode : `/${this.config.networkCode}`;
+      const unitPath = this.config.adUnitPath.startsWith('/') ? this.config.adUnitPath : `/${this.config.adUnitPath}`;
+      return `${netCode}${unitPath}`;
+    }
+
+    /**
+     * Define o slot BOTTOM_ANCHOR (anúncio fixo no rodapé gerenciado pelo GPT).
+     * Deve rodar dentro de googletag.cmd, antes de enableServices().
+     * @returns {boolean} true se o slot foi criado
+     * @private
+     */
+    defineBottomAnchor() {
+      if (this.anchorSlot) return true;
+
+      const anchorSlot = this.googletag.defineOutOfPageSlot(
+        this.getAdUnitPath(),
+        this.googletag.enums.OutOfPageFormat.BOTTOM_ANCHOR
+      );
+
+      // O GPT retorna null quando a página/dispositivo não suporta anchor
+      if (!anchorSlot) {
+        this.log('BOTTOM_ANCHOR não suportado nesta página/dispositivo');
+        return false;
+      }
+
+      const targeting = { pos: 'bottom_anchor', pos_index: 'bottom_anchor_1' };
+      if (this.config.captureUtmParams) {
+        Object.assign(targeting, this.utmParams);
+      }
+      anchorSlot.setConfig({ targeting });
+      anchorSlot.addService(this.googletag.pubads());
+
+      this.anchorSlot = anchorSlot;
+      this.log('BOTTOM_ANCHOR definido');
+      return true;
     }
 
     /**
@@ -322,8 +382,16 @@
               }
             });
 
+            // Define o BOTTOM_ANCHOR se habilitado (antes de enableServices)
+            const hasAnchor = this.isEnabled(this.config.bottomAnchor) && this.defineBottomAnchor();
+
             // Ativa os serviços
             this.googletag.enableServices();
+
+            // Exibe o anchor (o GPT cria e posiciona o container fixo sozinho)
+            if (hasAnchor) {
+              this.googletag.display(this.anchorSlot);
+            }
 
             // Listener único de visibilidade da aba para o refresh automático
             this.setupVisibilityListener();
@@ -435,6 +503,12 @@
      * @param {Event} event - Evento slotRenderEnded
      */
     handleSlotRenderEnded(event) {
+      // O BOTTOM_ANCHOR tem layout próprio controlado pelo GPT: não mexer em tamanho/margens
+      if (this.anchorSlot && event.slot === this.anchorSlot) {
+        this.log(`BOTTOM_ANCHOR renderizado${event.isEmpty ? ' (vazio)' : ''}`);
+        return;
+      }
+
       // Obtém o ID do slot
       const slotId = event.slot.getSlotElementId();
       
@@ -701,9 +775,7 @@
     defineSlot(config) {
       this.googletag.cmd.push(() => {
         // Cria o caminho completo da unidade de anúncio protegendo contra sintaxe inválida
-        const netCode = this.config.networkCode.toString().startsWith('/') ? this.config.networkCode : `/${this.config.networkCode}`;
-        const unitPath = this.config.adUnitPath.startsWith('/') ? this.config.adUnitPath : `/${this.config.adUnitPath}`;
-        const adUnitPath = `${netCode}${unitPath}`;
+        const adUnitPath = this.getAdUnitPath();
         
         // Define o slot com os tamanhos disponíveis
         const slot = this.googletag.defineSlot(

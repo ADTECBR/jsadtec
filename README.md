@@ -68,10 +68,26 @@ No método `GoogleAdManager.init(config)`, as seguintes opções estão disponí
 | `visitorEmailHash`| string | `null` | PPID: hash (hex/base64, 22–150 caracteres) do identificador do usuário. Valores fora desse formato (ex.: e-mail em texto puro) são ignorados. |
 | `centering` | boolean | `false` | Centraliza banner independente do tamanho original recebido. |
 | `applyNegativeMargin`|boolean | `false` | Permite margin out-of-bounds (marginConfig parameter). |
+| `bottomAnchor` | boolean/string | `false` | Publica o formato **BOTTOM_ANCHOR** (anúncio fixo no rodapé). Aceita `true` ou `'yes'`. |
 | `debug` | boolean | `false` | Exibe logs de depuração no console (slots, UTMs, refreshes). |
 
 _As categorias Custom (targeting de CMS)_:
 Podem ser mapeadas direto via chaves reservadas como `pagePostAuthor`, `pagePostTermsCat` (array/string), `pageAttributes`, `postID`.
+
+### Bottom Anchor
+
+Para exibir o anúncio fixo no rodapé (formato nativo `BOTTOM_ANCHOR` do GPT), basta ligar a opção — não é necessário criar nenhuma `div`:
+
+```javascript
+GoogleAdManager.init({
+    networkCode: '1234567',
+    adUnitPath: '/rede/site',
+    bottomAnchor: 'yes'
+});
+```
+
+- Usa o mesmo `adUnitPath` dos demais slots, com targeting `pos=bottom_anchor` (e os UTMs, se capturados). Para segmentar no GAM, crie line items com o key-value `pos = bottom_anchor`.
+- O GPT cria, posiciona e oferece o botão de fechar sozinho. Se a página/dispositivo não suportar o formato, ele simplesmente não é exibido.
 
 ---
 
