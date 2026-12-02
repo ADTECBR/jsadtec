@@ -12,6 +12,8 @@ Coloque a biblioteca no cabeçalho ou submeta via Google Tag Manager.
 <script src="caminho/para/google-admanager.min.js"></script>
 ```
 
+> **Domínios autorizados:** esta cópia só funciona nos domínios listados em `ALLOWED_DOMAINS`, no início de `google-admanager.js` (subdomínios incluídos). Em outros domínios o `init()` é rejeitado e nada é carregado. Ao usar em um fork, troque a lista pelos seus domínios, ou deixe `[]` para liberar qualquer um, e regenere o `.min.js`.
+
 > **Hospede a sua própria cópia.** Baixe o `google-admanager.min.js` deste repositório (ou de uma [tag/commit específico](../../tags)) e sirva do seu servidor/CDN. O endereço `t.ad.tec.br` é a instalação de produção da AD TEC: ele muda a cada atualização, sem aviso, e não há garantia de disponibilidade para terceiros.
 
 ### 2. Inicialize o Script

@@ -1,4 +1,5 @@
 // Google AdManager - Script Simplificado
+// Versão 4.5.0 - Whitelist de domínios (ALLOWED_DOMAINS): a lib só roda nos domínios autorizados.
 // Versão 4.4.0 - BOTTOM_ANCHOR não sobrepõe mais widgets fixos do rodapé (AdOpt, One Tap do Google,
 //                botões do tema): eles sobem a altura visível do anchor (config `bottomAnchorAvoid`).
 // Versão 4.3.0 - Nova feature: formato BOTTOM_ANCHOR (anúncio fixo no rodapé) via config `bottomAnchor`.
@@ -73,7 +74,38 @@
   // Namespace global
   window.GoogleAdManager = window.GoogleAdManager || {};
 
-  const VERSION = '4.4.0';
+  const VERSION = '4.5.0';
+
+  /**
+   * Domínios autorizados a usar esta cópia da biblioteca (subdomínios incluídos:
+   * 'exemplo.com.br' libera www.exemplo.com.br, m.exemplo.com.br etc.).
+   *
+   * FORKS / TERCEIROS: troque pela lista dos seus domínios, ou deixe o array vazio ([])
+   * para liberar qualquer domínio, e hospede o arquivo no seu próprio servidor/CDN.
+   */
+  const ALLOWED_DOMAINS = [
+    'retrogamer.com.br',
+    'evnews.com.br',
+    'culturapop.io',
+    'ultimochefe.com.br',
+    'acontece.org',
+    'brasilbuzz.com.br',
+    'brasilbuzz.com'
+  ];
+
+  /**
+   * Verifica se a página atual pode usar a biblioteca
+   * @param {string} hostname
+   * @returns {boolean}
+   */
+  function isDomainAllowed(hostname) {
+    if (ALLOWED_DOMAINS.length === 0) return true;
+    const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+    return ALLOWED_DOMAINS.some((domain) => {
+      const d = String(domain).toLowerCase().trim().replace(/^\.+|\.$/g, '');
+      return d && (host === d || host.endsWith('.' + d));
+    });
+  }
 
   // Limites de key-values do GAM: valores com até 40 caracteres e sem caracteres reservados
   const MAX_TARGETING_VALUE_LENGTH = 40;
@@ -1301,6 +1333,12 @@
      * @returns {Promise<void>}
      */
     init: function(config = {}) {
+      // Bloqueia o uso fora dos domínios autorizados (nada é carregado nem enviado ao GPT)
+      if (!isDomainAllowed(window.location.hostname)) {
+        console.warn(`[GoogleAdManager] Domínio "${window.location.hostname}" não autorizado. Hospede sua própria cópia: https://github.com/ADTECBR/jsadtec`);
+        return Promise.reject(new Error('GoogleAdManager: domínio não autorizado.'));
+      }
+
       // Atualiza a configuração
       Object.assign(adManager.config, config);
       
