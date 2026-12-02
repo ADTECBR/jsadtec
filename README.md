@@ -12,6 +12,8 @@ Coloque a biblioteca no cabeçalho ou submeta via Google Tag Manager.
 <script src="caminho/para/google-admanager.min.js"></script>
 ```
 
+> **Hospede a sua própria cópia.** Baixe o `google-admanager.min.js` deste repositório (ou de uma [tag/commit específico](../../tags)) e sirva do seu servidor/CDN. O endereço `t.ad.tec.br` é a instalação de produção da AD TEC: ele muda a cada atualização, sem aviso, e não há garantia de disponibilidade para terceiros.
+
 ### 2. Inicialize o Script
 
 Antes do fechamento do `</body>` (ou por um macro no GTM):
@@ -120,7 +122,9 @@ Permite injetar um novo UserHash PPI (ex: após usuário realizar login num SPA)
 Aciona o Refresh em massa manualmente (Ex: Botão "Ler Mais" de feed infinito ou troca de abas dinâmicas).
 
 ### `GoogleAdManager.addPosition(position, mapping)`
-Atrela regras responsivas personalizadas via Javascript dinâmico antes de plotar a visualização.
+Cria ou substitui as regras responsivas de uma posição (`data-pos`). As posições padrão (`topo`, `meio`, `lateral`, `barra`, `rodape`, `inread`, `inread-full`, `container`, `big`) seguem o inventário da AD TEC; adapte-as ao seu.
+
+> **Chame antes do `init()`**: os slots são definidos no `init()`, e mudanças feitas depois só valem para divs `.pubad` que entrarem na página a partir dali.
 ```javascript
 GoogleAdManager.addPosition('lateral', [
     { viewport: [0, 0], sizes: [] },
@@ -138,4 +142,4 @@ GoogleAdManager.setPositionMargin('topo', { left: -20, right: -20 });
 
 ## 📜 License
 
-MIT License
+[MIT](LICENSE) © Luciano Rocha / AD TEC — uso, cópia e modificação livres, sem garantia.
