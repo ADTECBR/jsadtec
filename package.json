@@ -1,6 +1,6 @@
 {
   "name": "jsadtec",
-  "version": "4.6.0",
+  "version": "4.7.0",
   "description": "Wrapper do Google Publisher Tag (GPT) para Google Ad Manager: lazy load, refresh inteligente, BOTTOM_ANCHOR e targeting automático.",
   "license": "MIT",
   "private": true,

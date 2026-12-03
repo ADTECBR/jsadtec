@@ -49,6 +49,9 @@ Em qualquer lugar da página, para engatilhar um banner, coloque uma `div` com a
 - **Alta Performance:** Observers otimizados com _debounce_ e Lazy Load nativo garantem impacto quase nulo na renderização da Thread Principal (100% Core Web Vitals friendly).
 - **Refresh Inteligente:** Banners são recarregados por tempo especificado **apenas** quando estão sendo vistos na tela (`refreshOnlyVisible`) e nunca com a aba em segundo plano.
 - **Targeting Dinâmico & UTM:** Captura e acopla automaticamente qualquer parâmetro UTM (`utm_source`, `utm_campaign`, etc.) direto no targeting do banner. Variáveis customizadas como autor e categoria de CMS também são passadas de forma direta.
+- **UTMs na visita inteira:** os UTMs da página de entrada ficam guardados na sessão (`sessionStorage`) e são reaplicados nas páginas seguintes que chegarem sem UTM, então toda a receita da visita fica atribuída à campanha. Um novo clique com UTM substitui os anteriores.
+- **Key-value de refresh:** cada slot leva `refresh=0` na primeira impressão e `1`, `2`… a cada refresh (até `5+`), para comparar no relatório o eCPM da primeira impressão com o dos refreshes.
+- **Interstitial:** formato `INTERSTITIAL` nativo do GPT, com gatilhos opcionais.
 - **Integração NAVEGG nativa:** Injeta dados de persona guardados no localStorage como targetings `nvg_*`, elevando o CPM.
 - **Design Líquido & Otimização:** Auto-centralização inteligente de banners e uso de margens negativas configuradas para Banners Over-Size.
 - **Posicionamento Sequencial:** Múltiplas divs chamadas `meio` são nativamente auto-iteradas pelo script localmente (ex: `meio_1`, `meio_2`, para métricas granulares por profundidade).
@@ -68,6 +71,11 @@ No método `GoogleAdManager.init(config)`, as seguintes opções estão disponí
 | `refreshOnlyVisible`| boolean| `true` | Refresh não ocorre em banners escondidos/scrollados. |
 | `enableSingleRequest`|boolean| `false` | Se ligado, descarrega SRA. Padrão falso permite Async fluído. |
 | `captureUtmParams` | boolean| `true` | Injeta URL `utm_*` como targeting dos ads da view. |
+| `persistUtmParams` | boolean| `true` | Guarda os UTMs na sessão e reaplica nas páginas seguintes sem UTM na URL. |
+| `refreshTargetingKey` | string/null | `'refresh'` | Key-value com o número do refresh do slot (`0`, `1`… `5+`). `null` desativa. |
+| `refreshTargetingMax` | number | `5` | Teto do contador de refresh no key-value. |
+| `interstitial` | boolean/string | `false` | Publica o formato **INTERSTITIAL** (tela cheia entre navegações). Aceita `true` ou `'yes'`. |
+| `interstitialTriggers` | object | `null` | Gatilhos extras repassados ao GPT, ex.: `{ navBar: true, unhideWindow: true }`. |
 | `nvgAnalytics` | string | `null` | String da chave do Navegg no localStorage para parse de audience. |
 | `visitorEmailHash`| string | `null` | PPID: hash (hex/base64, 22–150 caracteres) do identificador do usuário. Valores fora desse formato (ex.: e-mail em texto puro) são ignorados. |
 | `centering` | boolean | `false` | Centraliza banner independente do tamanho original recebido. |
@@ -103,6 +111,20 @@ bottomAnchorAvoid: ['#back-top', '.botao-whatsapp']
 
 - **Espaço no fim da página:** o GPT reserva um padding fixo (120px) no `<body>`, que sobrava como faixa vazia sob o rodapé, inclusive com o anchor recolhido. A lib ajusta esse espaço à altura visível do anchor (`bottomAnchorSpacing: false` remove o espaço).
 - Elementos fixos no topo (ex.: One Tap no desktop) não são movidos. Para ajustes via CSS, a lib também expõe a classe `html.gam-bottom-anchor-on` e a variável `--gam-bottom-anchor-height`.
+
+### Interstitial
+
+```javascript
+GoogleAdManager.init({
+    networkCode: '1234567',
+    adUnitPath: '/rede/site',
+    interstitial: 'yes',
+    interstitialTriggers: { navBar: true, unhideWindow: true } // opcional
+});
+```
+
+- Usa o mesmo `adUnitPath`, com targeting `pos=interstitial` (e os UTMs). Para segmentar no GAM, crie line items com `pos = interstitial`.
+- Quem decide quando exibir é o GPT: ao clicar num link interno do mesmo site e, com `interstitialTriggers`, também ao usar a barra de navegação do navegador (`navBar`) ou ao voltar para a aba (`unhideWindow`). Se a página/dispositivo não suportar o formato, ele não é exibido.
 
 ---
 

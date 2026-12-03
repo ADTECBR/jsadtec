@@ -1,4 +1,8 @@
 // Google AdManager - Script Simplificado
+// Versão 4.7.0 - UTMs persistidos na sessão (sessionStorage): as páginas seguintes da visita continuam
+//                atribuídas à campanha (config `persistUtmParams`). Novo formato INTERSTITIAL (config
+//                `interstitial`, gatilhos opcionais `interstitialTriggers`). Key-value `refresh` em cada slot
+//                (0 = primeira impressão, 1, 2… a cada refresh) para separar o eCPM do refresh nos relatórios.
 // Versão 4.6.0 - BOTTOM_ANCHOR: o espaço que o GPT reserva no fim da página (padding fixo de 120px no body,
 //                mesmo com o anchor recolhido) passa a ter exatamente a altura visível do anchor
 //                (config `bottomAnchorSpacing`).
@@ -29,6 +33,14 @@
  * @property {number} [refresh=0] - Tempo em segundos para refresh automático (0 = desabilitado)
  * @property {boolean} [refreshOnlyVisible=true] - Atualizar apenas anúncios visíveis
  * @property {boolean} [captureUtmParams=true] - Capturar automaticamente parâmetros UTM da URL
+ * @property {boolean} [persistUtmParams=true] - Guardar os UTMs na sessão (sessionStorage) e reaplicá-los nas
+ *   páginas seguintes que chegarem sem UTM na URL
+ * @property {string|null} [refreshTargetingKey='refresh'] - Key-value com o número do refresh do slot
+ *   (0 na primeira impressão; até `refreshTargetingMax`, depois '<max>+'). null desativa
+ * @property {number} [refreshTargetingMax=5] - Teto do contador de refresh no key-value
+ * @property {boolean|string} [interstitial=false] - Publica o formato INTERSTITIAL do GPT (true ou 'yes')
+ * @property {Object} [interstitialTriggers] - Gatilhos extras do interstitial, repassados ao GPT
+ *   (ex.: { navBar: true, unhideWindow: true })
  * @property {string|Array} [pageAttributes] - Atributos da página para targeting
  * @property {string|Array} [pagePostAuthor] - Autor do post para targeting
  * @property {string|Array} [pagePostTermsCat] - Categorias do post para targeting
@@ -79,7 +91,10 @@
   // Namespace global
   window.GoogleAdManager = window.GoogleAdManager || {};
 
-  const VERSION = '4.6.0';
+  const VERSION = '4.7.0';
+
+  // Chave do sessionStorage onde os UTMs da visita ficam guardados
+  const UTM_STORAGE_KEY = 'gam_utm';
 
   /**
    * Domínios autorizados a usar esta cópia da biblioteca (subdomínios incluídos:
@@ -171,6 +186,11 @@
     refresh: 0, // 0 = desabilitado
     refreshOnlyVisible: true, // Atualizar apenas anúncios visíveis
     captureUtmParams: true, // Capturar automaticamente parâmetros UTM da URL
+    persistUtmParams: true, // Reaplicar os UTMs da sessão nas páginas seguintes da visita
+    refreshTargetingKey: 'refresh', // Key-value com o número do refresh (null desativa)
+    refreshTargetingMax: 5, // Teto do contador (depois vira '5+')
+    interstitial: false, // true ou 'yes' publica o INTERSTITIAL do GPT
+    interstitialTriggers: null, // ex.: { navBar: true, unhideWindow: true }
     pageAttributes: null,
     pagePostAuthor: null,
     pagePostTermsCat: null,
@@ -264,6 +284,7 @@
       this.slotIdCounter = 0; // Contador global e crescente para IDs gerados (evita IDs duplicados em SPA)
       this.visibilityListenerAttached = false;
       this.anchorSlot = null; // Slot out-of-page BOTTOM_ANCHOR (quando habilitado)
+      this.interstitialSlot = null; // Slot out-of-page INTERSTITIAL (quando habilitado)
       this.anchorOffset = 0; // Altura visível do anchor (px), usada para subir widgets do rodapé
       this.anchorWatch = null; // Observers do anchor/DOM enquanto o anchor está ativo
     }
@@ -478,6 +499,68 @@
     }
 
     /**
+     * Define o slot INTERSTITIAL (anúncio de tela cheia que o GPT exibe entre navegações).
+     * Deve rodar dentro de googletag.cmd, antes de enableServices().
+     * @returns {boolean} true se o slot foi criado
+     * @private
+     */
+    defineInterstitial() {
+      if (this.interstitialSlot) return true;
+
+      const slot = this.googletag.defineOutOfPageSlot(
+        this.getAdUnitPath(),
+        this.googletag.enums.OutOfPageFormat.INTERSTITIAL
+      );
+
+      // O GPT retorna null quando a página/dispositivo não suporta interstitial
+      if (!slot) {
+        this.log('INTERSTITIAL não suportado nesta página/dispositivo');
+        return false;
+      }
+
+      const targeting = { pos: 'interstitial', pos_index: 'interstitial_1' };
+      if (this.config.captureUtmParams) {
+        Object.assign(targeting, this.utmParams);
+      }
+      const slotConfig = { targeting };
+      const triggers = this.config.interstitialTriggers;
+      if (triggers && typeof triggers === 'object') {
+        slotConfig.interstitial = { triggers };
+      }
+      slot.setConfig(slotConfig);
+      slot.addService(this.googletag.pubads());
+
+      this.interstitialSlot = slot;
+      this.log('INTERSTITIAL definido', triggers || '');
+      return true;
+    }
+
+    /**
+     * Valor do key-value de refresh para um contador (0, 1, … max, depois 'max+')
+     * @param {number} count
+     * @returns {string}
+     * @private
+     */
+    refreshTargetingValue(count) {
+      const max = Math.max(1, parseInt(this.config.refreshTargetingMax, 10) || 5);
+      return count >= max ? `${max}+` : String(count);
+    }
+
+    /**
+     * Incrementa o contador de refresh dos slots e atualiza o key-value antes do refresh
+     * @param {Array<{config: AdSlotConfig, slot: Object}>} entries
+     * @private
+     */
+    bumpRefreshTargeting(entries) {
+      const key = this.config.refreshTargetingKey;
+      if (isBlank(key)) return;
+      entries.forEach(({ config, slot }) => {
+        config.refreshCount = (config.refreshCount || 0) + 1;
+        slot.setConfig({ targeting: { [key]: this.refreshTargetingValue(config.refreshCount) } });
+      });
+    }
+
+    /**
      * Log de depuração (somente com config.debug = true)
      */
     log(...args) {
@@ -609,12 +692,20 @@
             // Define o BOTTOM_ANCHOR se habilitado (antes de enableServices)
             const hasAnchor = this.isEnabled(this.config.bottomAnchor) && this.defineBottomAnchor();
 
+            // Define o INTERSTITIAL se habilitado (antes de enableServices)
+            const hasInterstitial = this.isEnabled(this.config.interstitial) && this.defineInterstitial();
+
             // Ativa os serviços
             this.googletag.enableServices();
 
             // Exibe o anchor (o GPT cria e posiciona o container fixo sozinho)
             if (hasAnchor) {
               this.googletag.display(this.anchorSlot);
+            }
+
+            // Registra o interstitial (o GPT decide quando exibir: navegação ou gatilhos configurados)
+            if (hasInterstitial) {
+              this.googletag.display(this.interstitialSlot);
             }
 
             // Listener único de visibilidade da aba para o refresh automático
@@ -678,6 +769,31 @@
           this.utmParams[param] = value;
         }
       });
+
+      // Persistência na sessão: UTMs na URL substituem os guardados (novo clique de campanha);
+      // sem UTMs na URL, reaplica os da sessão (páginas seguintes da mesma visita)
+      if (this.config.persistUtmParams) {
+        try {
+          const storage = window.sessionStorage;
+          if (Object.keys(this.utmParams).length > 0) {
+            storage.setItem(UTM_STORAGE_KEY, JSON.stringify(this.utmParams));
+          } else {
+            const saved = JSON.parse(storage.getItem(UTM_STORAGE_KEY) || 'null');
+            if (saved && typeof saved === 'object') {
+              utmParamsList.forEach(param => {
+                const value = saved[param] ? sanitizeTargetingValue(saved[param]) : '';
+                if (value) this.utmParams[param] = value;
+              });
+              if (Object.keys(this.utmParams).length > 0) {
+                this.log('Parâmetros UTM restaurados da sessão');
+              }
+            }
+          }
+        } catch (e) {
+          // sessionStorage indisponível (modo privado, bloqueio de storage): segue só com a URL
+          this.log('sessionStorage indisponível para os UTMs', e);
+        }
+      }
 
       // Log dos parâmetros UTM capturados
       if (Object.keys(this.utmParams).length > 0) {
@@ -1044,6 +1160,12 @@
           pos: config.position,
           pos_index: config.positionWithIndex
         };
+
+        // Contador de refresh: 0 na primeira impressão (incrementado em refreshAds)
+        if (!isBlank(this.config.refreshTargetingKey)) {
+          config.refreshCount = 0;
+          slotTargeting[this.config.refreshTargetingKey] = this.refreshTargetingValue(0);
+        }
         
         // Adiciona os parâmetros UTM ao targeting do slot
         if (this.config.captureUtmParams) {
@@ -1160,6 +1282,7 @@
         // Se deve atualizar apenas anúncios visíveis
         if (this.config.refreshOnlyVisible) {
           const visibleSlots = [];
+          const visibleEntries = [];
           
           // Verifica quais slots estão visíveis
           this.slots.forEach((config, id) => {
@@ -1168,17 +1291,25 @@
               const slot = this.getGptSlot(id);
               if (slot) {
                 visibleSlots.push(slot);
+                visibleEntries.push({ config, slot });
               }
             }
           });
           
           // Atualiza apenas os slots visíveis
           if (visibleSlots.length > 0) {
+            this.bumpRefreshTargeting(visibleEntries);
             this.googletag.pubads().refresh(visibleSlots);
             this.log(`Atualizados ${visibleSlots.length} anúncios visíveis em ${new Date().toLocaleTimeString()}`);
           }
         } else {
           // Atualiza todos os anúncios
+          const entries = [];
+          this.slots.forEach((config, id) => {
+            const slot = this.getGptSlot(id);
+            if (slot) entries.push({ config, slot });
+          });
+          this.bumpRefreshTargeting(entries);
           this.googletag.pubads().refresh();
           this.log(`Todos os anúncios atualizados em ${new Date().toLocaleTimeString()}`);
         }
